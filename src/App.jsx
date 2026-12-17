@@ -23,7 +23,34 @@ const Step = ({ n, title, hint, children }) => (
 )
 
 export default function App() {
+  // Pull just the first http(s) link out of pasted share text
+  const extractUrl = (s) => {
+    const m = s.match(/https?:\/\/[^\s]+/i)
+    return m ? m[0] : s
+  }
   const [url, setUrl] = useState('')
+  const [media, setMedia] = useState(null)
+  const [mediaBusy, setMediaBusy] = useState(false)
+  const [mediaErr, setMediaErr] = useState('')
+  const [picked, setPicked] = useState(new Set())
+
+  const scanMedia = async () => {
+    setMediaBusy(true); setMediaErr(''); setPicked(new Set())
+    try {
+      const r = await fetch('/api/media?url=' + encodeURIComponent(url.trim()))
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'Failed')
+      setMedia(j.items)
+      if (!j.items.length) setMediaErr('No images or videos found at this link.')
+    } catch (e) { setMedia(null); setMediaErr('Could not read this link: ' + e.message) }
+    setMediaBusy(false)
+  }
+  const toggle = (u) => setPicked((p) => { const n = new Set(p); n.has(u) ? n.delete(u) : n.add(u); return n })
+  const saveFiles = (list) => list.forEach((u, i) => setTimeout(() => {
+    const a = document.createElement('a')
+    a.href = `/api/download?url=${encodeURIComponent(u)}&name=media-${i + 1}`
+    document.body.appendChild(a); a.click(); a.remove()
+  }, i * 400))
   const [heading, setHeading] = useState('')
   const [bg, setBg] = useState(null)
   const [bgName, setBgName] = useState('')
@@ -77,7 +104,14 @@ export default function App() {
       <main className="mx-auto mt-6 grid max-w-6xl gap-5 px-4 sm:px-6 lg:mt-10 lg:grid-cols-[minmax(0,26rem)_1fr] lg:items-start lg:gap-8 xl:grid-cols-[28rem_1fr]">
         <div className="space-y-4">
           <Step n="1" title="Your link" hint="Any http or https address">
-            <input className={field} type="url" inputMode="url" autoCapitalize="none" autoCorrect="off" placeholder="https://example.com" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Enter URL" />
+            <div className="flex gap-2">
+            <input className={field + ' min-w-0 flex-1'} type="text" inputMode="url" autoCapitalize="none" autoCorrect="off" placeholder="https://example.com" value={url} onChange={(e) => setUrl(extractUrl(e.target.value))} onPaste={(e) => { const t = e.clipboardData.getData('text'); if (/https?:\/\//i.test(t)) { e.preventDefault(); setUrl(extractUrl(t)) } }} aria-label="Enter URL" />
+            <button disabled={!valid || mediaBusy} onClick={scanMedia} title="Find images & videos at this link" aria-label="Find images and videos" className="grid w-12 shrink-0 place-items-center rounded-xl bg-teal-600 text-white transition hover:bg-teal-700 active:scale-95 disabled:opacity-40">
+              {mediaBusy ? <span className="h-5 w-5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : (
+                <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-5-5L5 21" /></svg>
+              )}
+            </button>
+            </div>
             {showErr && <p className="mt-2 flex items-center gap-1.5 text-sm text-rose-600">⚠ Enter a valid http:// or https:// URL.</p>}
             {valid && <p className="mt-2 text-sm font-medium text-emerald-600">✓ QR code ready</p>}
           </Step>
@@ -139,6 +173,38 @@ export default function App() {
       <div className="fixed inset-x-0 bottom-0 z-10 border-t border-teal-100 bg-white/90 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[0_-8px_30px_-12px_rgba(0,0,0,0.15)] backdrop-blur lg:hidden">
         <button disabled={!valid} onClick={() => setOpen(true)} className={primary}>Download QR Code</button>
       </div>
+
+      {(media?.length > 0 || mediaErr) && (
+        <section className="mx-auto mt-6 max-w-6xl px-4 sm:px-6">
+          <div className={card}>
+            {mediaErr && <p className="text-sm text-rose-600">{mediaErr}</p>}
+            {media?.length > 0 && (
+              <>
+                <div className="mb-3 flex items-center justify-between">
+                  <span className="text-sm font-semibold text-slate-700">{media.length} found · {picked.size} selected</span>
+                  <div className="flex gap-2">
+                    <button title="Select all / none" aria-label="Select all" onClick={() => setPicked(picked.size === media.length ? new Set() : new Set(media.map((m) => m.url)))} className="grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 active:scale-95"><svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m3 7 2 2 4-4M3 17l2 2 4-4M13 7h8M13 17h8" /></svg></button>
+                    <button title="Download selected" aria-label="Download selected" disabled={!picked.size} onClick={() => saveFiles([...picked])} className="grid h-10 w-10 place-items-center rounded-xl bg-teal-600 text-white hover:bg-teal-700 active:scale-95 disabled:opacity-40"><svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 21h16" /></svg></button>
+                    <button title="Download all" aria-label="Download all" onClick={() => saveFiles(media.map((m) => m.url))} className="grid h-10 w-10 place-items-center rounded-xl bg-sky-600 text-white hover:bg-sky-700 active:scale-95"><svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v10m0 0-3-3m3 3 3-3M5 17h14M5 21h14" /></svg></button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                  {media.map((m) => (
+                    <div key={m.url} className={'relative aspect-square overflow-hidden rounded-xl bg-slate-100 ring-2 transition ' + (picked.has(m.url) ? 'ring-teal-500' : 'ring-transparent')}>
+                      {m.type === 'video'
+                        ? <video src={m.url} muted preload="metadata" className="h-full w-full object-cover" />
+                        : <img src={m.url} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" onError={(e) => { e.currentTarget.parentElement.style.display = 'none' }} />}
+                      {m.type === 'video' && <span className="absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-xs text-white">▶</span>}
+                      <input type="checkbox" checked={picked.has(m.url)} onChange={() => toggle(m.url)} aria-label="Select" className="absolute left-2 top-2 h-5 w-5 accent-teal-600" />
+                      <button title="Download" aria-label="Download" onClick={() => saveFiles([m.url])} className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full bg-white/90 text-slate-700 shadow hover:bg-white"><svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 21h16" /></svg></button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      )}
 
       {pending && (
         <CropModal src={pending.src} img={pending.img} onCancel={() => setPending(null)} onDone={(out) => { setBg(out); setBgName(pending.name); setPending(null) }} />
